@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SnapWin Overlay</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { 
+      overflow: hidden; 
+      cursor: crosshair;
+      font-family: -apple-system, sans-serif;
+    }
+    #bg {
+      position: fixed;
+      inset: 0;
+      background-size: cover;
+      background-position: top left;
+    }
+    #mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.4);
+    }
+    #selection {
+      position: fixed;
+      border: 3px solid #3B82F6;
+      background: transparent;
+      display: none;
+      pointer-events: none;
+    }
+    #size-label {
+      position: absolute;
+      top: -28px;
+      left: 0;
+      background: #3B82F6;
+      color: white;
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    #hint {
+      position: fixed;
+      bottom: 40px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.85);
+      color: white;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 14px;
+      z-index: 1000;
+    }
+  </style>
+</head>
+<body>
+  <div id="bg"></div>
+  <div id="mask"></div>
+  <div id="selection"><div id="size-label"></div></div>
+  <div id="hint">拖拽选择截图区域 | ESC 取消</div>
+
+  <script>
+    const { ipcRenderer, webFrame } = require('electron')
+    
+    let isSelecting = false
+    let startX = 0, startY = 0
+    let isConfirming = false
+    let selection = null
+    let selectionBeforeDrag = null
+
+    // 接收背景图和自动识别的窗口选区
+    ipcRenderer.on('overlay:init', (_event, data) => {
+      console.log('收到背景图')
+      if (data.backgroundImage) {
+        document.getElementById('bg').style.backgroundImage = 'url(' + data.backgroundImage + ')'
+      }
+      if (data.initialSelection) {
+        selection = data.initialSelection
+        updateSelection(selection.x, selection.y, selection.width, selection.height)
+      }
+    })
+
+    function confirmSelection(nextSelection) {
+      if (isConfirming) return
+      isConfirming = true
+      document.getElementById('hint').textContent = '正在保存截图...'
+      ipcRenderer.send('overlay:confirm', nextSelection)
+    }
+
+    // 鼠标事件
+    document.addEventListener('mousedown', (e) => {
+      if (isConfirming) return
+      selectionBeforeDrag = selection
+      isSelecting = true
+      startX = e.clientX
+      startY = e.clientY
+      selection = { x: startX, y: startY, width: 0, height: 0 }
+      updateSelection(selection.x, selection.y, selection.width, selection.height)
+    })
+
+    document.addEventListener('mousemove', (e) => {
+      if (!isSelecting || isConfirming) return
+
+      const x = Math.min(e.clientX, startX)
+      const y = Math.min(e.clientY, startY)
+      const width = Math.abs(e.clientX - startX)
+      const height = Math.abs(e.clientY - startY)
+
+      selection = { x, y, width, height }
+      updateSelection(x, y, width, height)
+    })
+
+    document.addEventListener('mouseup', (e) => {
+      if (!isSelecting || isConfirming) return
+      isSelecting = false
+
+      const width = Math.abs(e.clientX - startX)
+      const height = Math.abs(e.clientY - startY)
+
+      if (width < 10 || height < 10) {
+        if (selectionBeforeDrag && selectionBeforeDrag.width >= 10 && selectionBeforeDrag.height >= 10) {
+          confirmSelection(selectionBeforeDrag)
+        } else {
+          document.getElementById('selection').style.display = 'none'
+        }
+        return
+      }
+
+      const x = Math.min(e.clientX, startX)
+      const y = Math.min(e.clientY, startY)
+      selection = { x, y, width, height }
+
+      // 鼠标松开后立即确认选区，关闭覆盖层并进入保存页。
+      confirmSelection(selection)
+    })
+
+    // ESC 仅取消尚未完成的截图
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !isConfirming) {
+        ipcRenderer.send('overlay:cancel')
+      }
+    })
+    
+    function updateSelection(x, y, width, height) {
+      const sel = document.getElementById('selection')
+      const label = document.getElementById('size-label')
+      
+      sel.style.display = 'block'
+      sel.style.left = x + 'px'
+      sel.style.top = y + 'px'
+      sel.style.width = width + 'px'
+      sel.style.height = height + 'px'
+      
+      label.textContent = Math.round(width) + ' × ' + Math.round(height)
+    }
+  </script>
+</body>
+</html>
