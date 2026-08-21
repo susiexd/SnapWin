@@ -1,15 +1,14 @@
-import { desktopCapturer, screen, BrowserWindow, ipcMain, app, nativeImage, Notification, NativeImage } from 'electron'
+import { desktopCapturer, screen, BrowserWindow, ipcMain, nativeImage, NativeImage, clipboard } from 'electron'
 import activeWindow from 'active-win'
-import * as path from 'path'
-import * as fs from 'fs'
+import path from 'path'
 import sharp, { OverlayOptions } from 'sharp'
 import { BeautifyConfig } from '../../src/shared/styles'
 
 export interface ScreenshotResult {
-  savedPath: string
   width: number
   height: number
   dataUrl: string
+  copiedToClipboard: boolean
 }
 
 interface Region {
@@ -116,16 +115,23 @@ export class ScreenshotService {
     try {
       const cursor = screen.getCursorScreenPoint()
       const openWindows = await activeWindow.getOpenWindows({ accessibilityPermission: false, screenRecordingPermission: false })
-      const containingWindow = openWindows.find(window =>
+
+      // active-win 按前到后的层级返回窗口；保留顺序后取首个命中项，
+      // 以保证重叠区域始终选择鼠标下的最前层窗口。
+      const frontmostAtCursor = openWindows.find(window =>
         window.owner.processId !== process.pid &&
         this.containsPoint(window.bounds, cursor) &&
         window.bounds.width > 0 &&
         window.bounds.height > 0,
       )
-      const foregroundWindow = containingWindow || await activeWindow({ accessibilityPermission: false, screenRecordingPermission: false })
-      if (!foregroundWindow || foregroundWindow.owner.processId === process.pid) return undefined
+      if (frontmostAtCursor) return this.toOverlayRegion(frontmostAtCursor.bounds, virtualBounds)
 
-      return this.toOverlayRegion(foregroundWindow.bounds, virtualBounds)
+      // 鼠标不在任何可识别窗口上时，才回退当前活动窗口。
+      const activeWin = await activeWindow({ accessibilityPermission: false, screenRecordingPermission: false })
+      if (!activeWin || activeWin.owner.processId === process.pid || activeWin.bounds.width <= 0 || activeWin.bounds.height <= 0) {
+        return undefined
+      }
+      return this.toOverlayRegion(activeWin.bounds, virtualBounds)
     } catch (error) {
       console.warn('窗口识别不可用，将使用自由圈选:', error)
       return undefined
@@ -184,16 +190,17 @@ export class ScreenshotService {
       create: { width: canvasWidth, height: canvasHeight, channels: 4, background },
     }).composite(composites).png().toBuffer()
 
-    const saveDir = path.join(app.getPath('pictures'), 'SnapWin')
-    if (!fs.existsSync(saveDir)) fs.mkdirSync(saveDir, { recursive: true })
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-    const filename = `snapwin-${timestamp}.png`
-    const filepath = path.join(saveDir, filename)
-    fs.writeFileSync(filepath, finalBuffer)
-
     const dataUrl = 'data:image/png;base64,' + finalBuffer.toString('base64')
-    new Notification({ title: '📸 截图已保存', body: filename }).show()
-    return { savedPath: filepath, width: canvasWidth, height: canvasHeight, dataUrl }
+
+    let copiedToClipboard = false
+    try {
+      clipboard.writeImage(nativeImage.createFromBuffer(finalBuffer))
+      copiedToClipboard = true
+    } catch (error) {
+      console.error('剪贴板写入失败:', error)
+    }
+
+    return { width: canvasWidth, height: canvasHeight, dataUrl, copiedToClipboard }
   }
 
   private decodeDataUrl(value: string): Buffer | null {

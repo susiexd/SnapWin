@@ -2,10 +2,16 @@ import type { BeautifyConfig } from '../shared/styles'
 import type { ThemeId, ThemeState } from '../shared/theme'
 
 interface ScreenshotResult {
-  savedPath: string
   width: number
   height: number
   dataUrl: string
+  copiedToClipboard: boolean
+}
+
+interface SaveScreenshotResult {
+  success: boolean
+  savedPath?: string
+  error?: string
 }
 
 declare global {
@@ -22,11 +28,11 @@ declare global {
       getTheme: () => Promise<ThemeState>
       setTheme: (theme: ThemeId, accentColor: string) => Promise<ThemeState>
       onThemeChanged: (callback: (state: ThemeState) => void) => () => void
-      onScreenshotComplete: (callback: (result: ScreenshotResult) => void) => void
+      onScreenshotComplete: (callback: (result: ScreenshotResult) => void) => () => void
       onOverlayInit?: (callback: (data: { backgroundImage: string }) => void) => void
       confirmRegion?: (region: { x: number; y: number; width: number; height: number }) => void
       cancelOverlay?: () => void
-      copyToClipboard: (dataUrl: string) => Promise<boolean>
+      saveScreenshot: (dataUrl: string) => Promise<SaveScreenshotResult>
     }
   }
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, globalShortcut, ipcMain, clipboard } from 'electron'
+import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, globalShortcut, ipcMain } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
 import { screenshotService } from './services/screenshot'
@@ -196,7 +196,7 @@ async function triggerScreenshot(mode: 'fullscreen' | 'region' | 'window') {
     const result = await screenshotService.captureScreen(mode, currentStyle)
     
     if (result) {
-      console.log('截图完成:', result.savedPath)
+      console.log('截图完成，已生成结果')
       mainWindow?.webContents.send('screenshot:complete', result)
     }
   } catch (error) {
@@ -256,14 +256,19 @@ ipcMain.handle('beautify:set-current', (_event, newStyle: BeautifyConfig) => {
   return true
 })
 
-ipcMain.handle('clipboard:write', async (_event, dataUrl: string) => {
+ipcMain.handle('screenshot:save', (_event, dataUrl: string) => {
   try {
-    const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
-    const image = nativeImage.createFromBuffer(Buffer.from(base64, 'base64'))
-    clipboard.writeImage(image)
-    return true
-  } catch {
-    return false
+    const match = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/)
+    if (!match) return { success: false, error: '无效的截图数据' }
+
+    if (!fs.existsSync(config.savePath)) fs.mkdirSync(config.savePath, { recursive: true })
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const savedPath = path.join(config.savePath, `snapwin-${timestamp}.png`)
+    fs.writeFileSync(savedPath, Buffer.from(match[1], 'base64'))
+    return { success: true, savedPath }
+  } catch (error) {
+    console.error('手动保存截图失败:', error)
+    return { success: false, error: '保存到设置路径失败' }
   }
 })
 

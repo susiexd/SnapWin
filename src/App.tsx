@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   BeautifyConfig,
   BUILTIN_PRESETS,
@@ -17,10 +17,10 @@ import {
 type Tab = 'home' | 'settings'
 
 interface ScreenshotResult {
-  savedPath: string
   width: number
   height: number
   dataUrl: string
+  copiedToClipboard: boolean
 }
 
 const COLORS = {
@@ -76,9 +76,10 @@ function App() {
   const [hexColor, setHexColor] = useState(BUILTIN_PRESETS[0].bgColor)
   const [isCreating, setIsCreating] = useState(false)
   const [status, setStatus] = useState('')
-  const [copySucceeded, setCopySucceeded] = useState(false)
-  const copyFeedbackTimer = useRef<number | undefined>()
   const [editingScreenshot, setEditingScreenshot] = useState<ScreenshotResult | null>(null)
+  const [savedScreenshotPath, setSavedScreenshotPath] = useState<string | null>(null)
+  const [isSavingScreenshot, setIsSavingScreenshot] = useState(false)
+  const [saveScreenshotError, setSaveScreenshotError] = useState('')
   const [themeState, setThemeState] = useState<ThemeState>({ theme: DEFAULT_THEME, accentColor: DEFAULT_ACCENT, resolved: 'dark' })
   const [customAccent, setCustomAccent] = useState(DEFAULT_ACCENT)
   const selectedStyle = useMemo(() => resolveStyle(selectedStyleId, customStyles), [selectedStyleId, customStyles])
@@ -115,16 +116,14 @@ function App() {
       if (loadedTheme) applyTheme(loadedTheme as ThemeState)
     })
 
-    window.snapwin?.onScreenshotComplete?.(result => {
-      setCopySucceeded(false)
+    const unsubscribeScreenshot = window.snapwin?.onScreenshotComplete?.(result => {
+      setSavedScreenshotPath(null)
+      setSaveScreenshotError('')
       setEditingScreenshot(result)
     })
-    return () => unsubscribe?.()
-  }, [])
-
-  useEffect(() => {
     return () => {
-      if (copyFeedbackTimer.current) window.clearTimeout(copyFeedbackTimer.current)
+      unsubscribe?.()
+      unsubscribeScreenshot?.()
     }
   }, [])
 
@@ -253,20 +252,24 @@ function App() {
     setStatus('自定义样式已删除，已切换到简约纯白文档风')
   }
 
-  const copyScreenshot = async () => {
-    if (!editingScreenshot) return
-    const copied = await window.snapwin?.copyToClipboard?.(editingScreenshot.dataUrl)
-    if (!copied) {
-      setCopySucceeded(false)
-      setStatus('复制失败')
-      return
-    }
+  const saveScreenshot = async () => {
+    if (!editingScreenshot || isSavingScreenshot) return
 
-    setCopySucceeded(true)
-    setStatus('已复制到剪贴板')
-    setEditingScreenshot(null)
-    if (copyFeedbackTimer.current) window.clearTimeout(copyFeedbackTimer.current)
-    copyFeedbackTimer.current = window.setTimeout(() => setCopySucceeded(false), 2000)
+    setIsSavingScreenshot(true)
+    setSaveScreenshotError('')
+    try {
+      const result = await window.snapwin.saveScreenshot(editingScreenshot.dataUrl)
+      if (result.success && result.savedPath) {
+        setSavedScreenshotPath(result.savedPath)
+        setStatus(`已保存到 ${result.savedPath}`)
+      } else {
+        setSaveScreenshotError(result.error || '保存到设置路径失败')
+      }
+    } catch {
+      setSaveScreenshotError('保存到设置路径失败')
+    } finally {
+      setIsSavingScreenshot(false)
+    }
   }
 
   const changeTheme = async (theme: ThemeId) => {
@@ -367,7 +370,7 @@ function App() {
             <p style={{ ...styles.muted, marginBottom: 0 }}>按下快捷键开始截图，拖拽选择区域后松开鼠标</p>
           </div>
           {status && <div style={styles.status}>{status}</div>}
-          <p style={styles.muted}>截图自动保存到：{savePath}</p>
+          <p style={styles.muted}>截图会自动复制到剪贴板；需要时可在结果页保存到：{savePath}</p>
         </div>
       )}
 
@@ -511,12 +514,18 @@ function App() {
       {editingScreenshot && (
         <div style={styles.modalBackdrop}>
           <div style={styles.modal}>
-            <h3 style={{ marginTop: 0 }}>📸 截图已保存</h3>
+            <h3 style={{ marginTop: 0 }}>{editingScreenshot.copiedToClipboard ? '📸 已复制到剪贴板' : '⚠️ 自动复制失败'}</h3>
             <img src={editingScreenshot.dataUrl} alt="截图预览" style={{ maxWidth: '100%', maxHeight: '60vh', borderRadius: 8 }} />
-            <p style={styles.muted}>{editingScreenshot.savedPath}</p>
+            {editingScreenshot.copiedToClipboard
+              ? <p style={styles.muted}>现在可直接粘贴到任意应用。</p>
+              : <p style={styles.modalError}>未能自动复制，但仍可保存到设置路径。</p>}
+            {savedScreenshotPath && <p style={styles.muted}>已保存到：{savedScreenshotPath}</p>}
+            {saveScreenshotError && <p style={styles.modalError}>{saveScreenshotError}</p>}
             <div style={styles.actions}>
-              <button onClick={() => void copyScreenshot()} style={styles.primaryButton}>{copySucceeded ? '已复制 ✓' : '复制到剪贴板'}</button>
-              <button onClick={() => { setCopySucceeded(false); setEditingScreenshot(null) }} style={styles.secondaryButton}>关闭</button>
+              <button disabled={isSavingScreenshot} onClick={() => void saveScreenshot()} style={{ ...styles.primaryButton, ...(isSavingScreenshot ? styles.disabledButton : {}) }}>
+                {isSavingScreenshot ? '正在保存…' : savedScreenshotPath ? '再次保存到设置路径' : '保存到设置路径'}
+              </button>
+              <button onClick={() => { setSavedScreenshotPath(null); setSaveScreenshotError(''); setEditingScreenshot(null) }} style={styles.secondaryButton}>关闭</button>
             </div>
           </div>
         </div>
@@ -576,6 +585,7 @@ const styles: Record<string, React.CSSProperties> = {
   previewMeta: { color: COLORS.muted, fontSize: 11, marginTop: 8 },
   modalBackdrop: { position: 'fixed', inset: 0, background: COLORS.backdrop, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 },
   modal: { width: 'min(680px, 82vw)', maxHeight: '88vh', overflow: 'auto', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: 20 },
+  modalError: { color: COLORS.danger, fontSize: 12 },
 }
 
 export default App

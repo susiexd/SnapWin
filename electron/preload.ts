@@ -3,10 +3,16 @@ import type { BeautifyConfig } from '../src/shared/styles'
 import type { ThemeState, ThemeId } from '../src/shared/theme'
 
 interface ScreenshotResult {
-  savedPath: string
   width: number
   height: number
   dataUrl: string
+  copiedToClipboard: boolean
+}
+
+interface SaveScreenshotResult {
+  success: boolean
+  savedPath?: string
+  error?: string
 }
 
 contextBridge.exposeInMainWorld('snapwin', {
@@ -26,9 +32,11 @@ contextBridge.exposeInMainWorld('snapwin', {
     return () => ipcRenderer.removeListener('theme:changed', listener)
   },
   onScreenshotComplete: (callback: (result: ScreenshotResult) => void) => {
-    ipcRenderer.on('screenshot:complete', (_event, result) => callback(result))
+    const listener = (_event: Electron.IpcRendererEvent, result: ScreenshotResult) => callback(result)
+    ipcRenderer.on('screenshot:complete', listener)
+    return () => ipcRenderer.removeListener('screenshot:complete', listener)
   },
-  copyToClipboard: (dataUrl: string) => ipcRenderer.invoke('clipboard:write', dataUrl),
+  saveScreenshot: (dataUrl: string): Promise<SaveScreenshotResult> => ipcRenderer.invoke('screenshot:save', dataUrl),
 })
 
 export {}
